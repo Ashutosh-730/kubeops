@@ -1,0 +1,9 @@
+# Downloaded Helm subchart archives (fetched by deploy.sh via helm dependency update)
+charts/*/charts/*.tgz
+
+# Editor / OS / temporary files
+.DS_Store
+*.swp
+*.swo
+*.tmp
+*.log

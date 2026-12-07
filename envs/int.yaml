@@ -1,0 +1,95 @@
+# Integration / Staging environment
+# In CI/CD, override secrets via --set / ExternalSecrets instead of storing real secrets here.
+ingressPort: 443
+scheme: https
+cookieDomain: ".int.example.com"
+
+tls:
+  enabled: true
+  secretName: "platform-int-tls"
+
+hosts:
+  argocd: argocd.int.example.com
+  keycloak: keycloak.int.example.com
+  traefik: traefik.int.example.com
+  prometheus: prometheus.int.example.com
+  grafana: grafana.int.example.com
+
+# Example secret overrides (inject in CI with --set or ExternalSecrets):
+# sso:
+#   adminPassword: "<int-admin-password>"
+#   argocdClientSecret: "<int-argocd-secret>"
+#   oauth2ProxyClientSecret: "<int-oauth2-proxy-secret>"
+#   oauth2ProxyCookieSecret: "<32-byte-cookie-secret>"
+
+traefik:
+  deployment:
+    replicas: 1
+  ingressRoute:
+    dashboard:
+      matchRule: Host(`traefik.int.example.com`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))
+  service:
+    spec:
+      type: LoadBalancer
+
+keycloakx:
+  replicas: 1
+  command:
+    - "/opt/keycloak/bin/kc.sh"
+    - "start"
+    - "--http-enabled=true"
+    - "--http-port=8080"
+    - "--import-realm"
+  # Configure external PostgreSQL in extraEnv for persistent realms in int:
+  # extraEnv: |
+  #   - name: KC_DB
+  #     value: postgres
+  #   - name: KC_DB_URL
+  #     value: jdbc:postgresql://postgres.platform.svc.cluster.local:5432/keycloak
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+argocd:
+  configs:
+    cm:
+      url: https://argocd.int.example.com
+      oidc.config: |
+        name: Keycloak
+        issuer: https://keycloak.int.example.com/realms/platform
+        clientID: argocd
+        clientSecret: $oidc.keycloak.clientSecret
+        requestedScopes:
+          - openid
+          - profile
+          - email
+        logoutURL: https://keycloak.int.example.com/realms/platform/protocol/openid-connect/logout?id_token_hint={{token}}&post_logout_redirect_uri={{logoutRedirectURL}}
+
+prometheus:
+  alertmanager:
+    enabled: false
+  server:
+    retention: "7d"
+    persistentVolume:
+      enabled: true
+      size: 10Gi
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+
+grafana:
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

@@ -1,0 +1,97 @@
+# Production environment
+# Inject all secrets via ExternalSecrets / SealedSecrets / CI --set flags (never commit real secrets).
+ingressPort: 443
+scheme: https
+cookieDomain: ".example.com"
+
+tls:
+  enabled: true
+  secretName: "platform-prod-tls"
+
+hosts:
+  argocd: argocd.example.com
+  keycloak: keycloak.example.com
+  traefik: traefik.example.com
+  prometheus: prometheus.example.com
+  grafana: grafana.example.com
+
+traefik:
+  deployment:
+    replicas: 2
+  ingressRoute:
+    dashboard:
+      matchRule: Host(`traefik.example.com`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))
+  service:
+    spec:
+      type: LoadBalancer
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+keycloakx:
+  replicas: 2
+  command:
+    - "/opt/keycloak/bin/kc.sh"
+    - "start"
+    - "--http-enabled=true"
+    - "--http-port=8080"
+    - "--import-realm"
+  # Configure external PostgreSQL + cache in extraEnv for HA Keycloak in prod
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+
+argocd:
+  server:
+    replicas: 2
+  repoServer:
+    replicas: 2
+  configs:
+    cm:
+      url: https://argocd.example.com
+      oidc.config: |
+        name: Keycloak
+        issuer: https://keycloak.example.com/realms/platform
+        clientID: argocd
+        clientSecret: $oidc.keycloak.clientSecret
+        requestedScopes:
+          - openid
+          - profile
+          - email
+        logoutURL: https://keycloak.example.com/realms/platform/protocol/openid-connect/logout?id_token_hint={{token}}&post_logout_redirect_uri={{logoutRedirectURL}}
+
+prometheus:
+  alertmanager:
+    enabled: true
+    persistence:
+      enabled: true
+      size: 5Gi
+  server:
+    retention: "30d"
+    persistentVolume:
+      enabled: true
+      size: 50Gi
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+      limits:
+        memory: 4Gi
+
+grafana:
+  replicas: 2
+  persistence:
+    enabled: true
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi

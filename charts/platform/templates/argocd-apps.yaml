@@ -1,0 +1,342 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-traefik
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://helm.traefik.io/traefik
+    chart: traefik
+    targetRevision: {{ .Values.versions.traefik | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}
+      valuesObject:
+        {{- $ep := include "platform.entryPoint" . -}}
+        {{- $traefikVals := deepCopy .Values.traefik -}}
+        {{- if and (ne (int (.Values.ingressPort | default 8000)) 80) (ne (int (.Values.ingressPort | default 8000)) 443) -}}
+          {{- $_ := set $traefikVals.service "spec" (dict "type" "ClusterIP") -}}
+        {{- end -}}
+        {{- $_ := set $traefikVals.ingressRoute.dashboard "entryPoints" (list $ep) -}}
+        {{- if and .Values.tls.enabled .Values.tls.secretName -}}
+          {{- $_ := set $traefikVals.ingressRoute.dashboard "tls" (dict "secretName" .Values.tls.secretName) -}}
+        {{- end -}}
+        {{- toYaml $traefikVals | nindent 8 }}
+        extraObjects:
+          - apiVersion: traefik.io/v1alpha1
+            kind: Middleware
+            metadata:
+              name: keycloak-sso
+            spec:
+              forwardAuth:
+                address: http://{{ .Release.Name }}-oauth2-proxy.{{ .Release.Namespace }}.svc.cluster.local:4180/
+                trustForwardHeader: true
+                authResponseHeaders:
+                  - X-Auth-Request-User
+                  - X-Auth-Request-Email
+                  - X-Auth-Request-Groups
+          - apiVersion: traefik.io/v1alpha1
+            kind: Middleware
+            metadata:
+              name: traefik-root-redirect
+            spec:
+              redirectRegex:
+                regex: "^(https?://[^/]+)/?$"
+                replacement: "${1}/dashboard/"
+                permanent: false
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: {{ .Release.Name }}-oauth2-proxy
+            spec:
+              entryPoints:
+                - {{ $ep }}
+              {{- if and .Values.tls.enabled .Values.tls.secretName }}
+              tls:
+                secretName: {{ .Values.tls.secretName }}
+              {{- end }}
+              routes:
+                - match: Host(`{{ .Values.hosts.traefik }}`) && PathPrefix(`/oauth2`)
+                  kind: Rule
+                  priority: 100
+                  services:
+                    - name: {{ .Release.Name }}-oauth2-proxy
+                      port: 4180
+                - match: Host(`{{ .Values.hosts.traefik }}`) && Path(`/`)
+                  kind: Rule
+                  priority: 90
+                  middlewares:
+                    - name: keycloak-sso
+                    - name: traefik-root-redirect
+                  services:
+                    - name: api@internal
+                      kind: TraefikService
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: {{ .Release.Name }}-keycloak
+            spec:
+              entryPoints:
+                - {{ $ep }}
+              {{- if and .Values.tls.enabled .Values.tls.secretName }}
+              tls:
+                secretName: {{ .Values.tls.secretName }}
+              {{- end }}
+              routes:
+                - match: Host(`{{ .Values.hosts.keycloak }}`)
+                  kind: Rule
+                  services:
+                    - name: {{ .Release.Name }}-keycloakx-http
+                      port: {{ .Values.keycloakx.service.httpPort | default 8080 }}
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: {{ .Release.Name }}-argocd
+            spec:
+              entryPoints:
+                - {{ $ep }}
+              {{- if and .Values.tls.enabled .Values.tls.secretName }}
+              tls:
+                secretName: {{ .Values.tls.secretName }}
+              {{- end }}
+              routes:
+                - match: Host(`{{ .Values.hosts.argocd }}`)
+                  kind: Rule
+                  services:
+                    - name: {{ .Release.Name }}-argocd-server
+                      port: 80
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: {{ .Release.Name }}-prometheus
+            spec:
+              entryPoints:
+                - {{ $ep }}
+              {{- if and .Values.tls.enabled .Values.tls.secretName }}
+              tls:
+                secretName: {{ .Values.tls.secretName }}
+              {{- end }}
+              routes:
+                - match: Host(`{{ .Values.hosts.prometheus }}`) && PathPrefix(`/oauth2`)
+                  kind: Rule
+                  priority: 100
+                  services:
+                    - name: {{ .Release.Name }}-oauth2-proxy
+                      port: 4180
+                - match: Host(`{{ .Values.hosts.prometheus }}`)
+                  kind: Rule
+                  middlewares:
+                    - name: keycloak-sso
+                  services:
+                    - name: {{ .Release.Name }}-prometheus-server
+                      port: 80
+          - apiVersion: traefik.io/v1alpha1
+            kind: IngressRoute
+            metadata:
+              name: {{ .Release.Name }}-grafana
+            spec:
+              entryPoints:
+                - {{ $ep }}
+              {{- if and .Values.tls.enabled .Values.tls.secretName }}
+              tls:
+                secretName: {{ .Values.tls.secretName }}
+              {{- end }}
+              routes:
+                - match: Host(`{{ .Values.hosts.grafana }}`)
+                  kind: Rule
+                  services:
+                    - name: {{ .Release.Name }}-grafana
+                      port: 80
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-grafana
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: grafana
+    targetRevision: {{ .Values.versions.grafana | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}-grafana
+      valuesObject:
+        fullnameOverride: {{ .Release.Name }}-grafana
+        {{- toYaml .Values.grafana | nindent 8 }}
+        admin:
+          existingSecret: {{ .Release.Name }}-sso-secrets
+          userKey: KEYCLOAK_ADMIN_USER
+          passwordKey: KEYCLOAK_ADMIN_PASSWORD
+        envValueFrom:
+          GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+            secretKeyRef:
+              name: {{ .Release.Name }}-sso-secrets
+              key: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+        grafana.ini:
+          server:
+            domain: {{ .Values.hosts.grafana | quote }}
+            root_url: {{ include "platform.grafanaUrl" . | quote }}
+          auth.generic_oauth:
+            enabled: true
+            name: "Keycloak"
+            allow_sign_up: true
+            client_id: "grafana"
+            scopes: "openid profile email"
+            auth_url: {{ printf "%s/realms/%s/protocol/openid-connect/auth" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            token_url: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            api_url: {{ printf "%s/realms/%s/protocol/openid-connect/userinfo" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            signout_redirect_url: {{ printf "%s/realms/%s/protocol/openid-connect/logout?post_logout_redirect_uri=%s/login" (include "platform.keycloakUrl" .) .Values.sso.realm (include "platform.grafanaUrl" .) | quote }}
+            role_attribute_path: "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'"
+            allow_assign_grafana_admin: true
+            use_pkce: true
+        datasources:
+          datasources.yaml:
+            apiVersion: 1
+            datasources:
+              - name: Prometheus
+                type: prometheus
+                url: http://{{ .Release.Name }}-prometheus-server.{{ .Release.Namespace }}.svc.cluster.local:80
+                access: proxy
+                isDefault: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-keycloakx
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://codecentric.github.io/helm-charts
+    chart: keycloakx
+    targetRevision: {{ .Values.versions.keycloakx | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}
+      valuesObject:
+        {{- $kcVals := deepCopy .Values.keycloakx -}}
+        {{- if kindIs "string" $kcVals.extraEnv -}}
+          {{- $_ := set $kcVals "extraEnv" (tpl $kcVals.extraEnv .) -}}
+        {{- end -}}
+        {{- if kindIs "string" $kcVals.extraVolumes -}}
+          {{- $_ := set $kcVals "extraVolumes" (tpl $kcVals.extraVolumes .) -}}
+        {{- end -}}
+        {{- $_ := set $kcVals "podAnnotations" (dict "checksum/realm" (include (print $.Template.BasePath "/keycloak-configmap.yaml") . | sha256sum)) -}}
+        {{- toYaml $kcVals | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-prometheus
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus
+    targetRevision: {{ .Values.versions.prometheus | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}
+      valuesObject:
+        {{- toYaml .Values.prometheus | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-grafana
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: grafana
+    targetRevision: {{ .Values.versions.grafana | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}-grafana
+      valuesObject:
+        fullnameOverride: {{ .Release.Name }}-grafana
+        {{- toYaml .Values.grafana | nindent 8 }}
+        admin:
+          existingSecret: {{ .Release.Name }}-sso-secrets
+          userKey: KEYCLOAK_ADMIN_USER
+          passwordKey: KEYCLOAK_ADMIN_PASSWORD
+        envValueFrom:
+          GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+            secretKeyRef:
+              name: {{ .Release.Name }}-sso-secrets
+              key: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+        grafana.ini:
+          server:
+            domain: {{ .Values.hosts.grafana | quote }}
+            root_url: {{ include "platform.grafanaUrl" . | quote }}
+          auth.generic_oauth:
+            enabled: true
+            name: "Keycloak"
+            allow_sign_up: true
+            client_id: "grafana"
+            scopes: "openid profile email"
+            auth_url: {{ printf "%s/realms/%s/protocol/openid-connect/auth" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            token_url: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            api_url: {{ printf "%s/realms/%s/protocol/openid-connect/userinfo" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
+            signout_redirect_url: {{ printf "%s/realms/%s/protocol/openid-connect/logout?post_logout_redirect_uri=%s/login" (include "platform.keycloakUrl" .) .Values.sso.realm (include "platform.grafanaUrl" .) | quote }}
+            role_attribute_path: "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'"
+            allow_assign_grafana_admin: true
+            use_pkce: true
+        datasources:
+          datasources.yaml:
+            apiVersion: 1
+            datasources:
+              - name: Prometheus
+                type: prometheus
+                url: http://{{ .Release.Name }}-prometheus-server.{{ .Release.Namespace }}.svc.cluster.local:80
+                access: proxy
+                isDefault: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

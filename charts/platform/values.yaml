@@ -1,0 +1,158 @@
+# Single ingress port exposed by Traefik on the host:
+# - Default 8000 works without sudo via kubectl port-forward (handled by ./deploy.sh).
+# - Set to 80 (or 443 for HTTPS) in int/prod or when using `minikube tunnel`.
+ingressPort: 8000
+scheme: http
+cookieDomain: ".localtest.me"
+
+tls:
+  enabled: false
+  secretName: ""
+
+versions:
+  traefik: "43.1.0"
+  keycloakx: "7.4.0"
+  prometheus: "31.0.2"
+  grafana: "10.5.15"
+
+hosts:
+  argocd: argocd.localtest.me
+  keycloak: keycloak.localtest.me
+  traefik: traefik.localtest.me
+  prometheus: prometheus.localtest.me
+  grafana: grafana.localtest.me
+
+sso:
+  realm: platform
+  adminUser: admin
+  adminPassword: admin
+  argocdClientSecret: "argocd-oidc-client-secret"
+  grafanaClientSecret: "grafana-oidc-client-secret"
+  oauth2ProxyClientSecret: "oauth2-proxy-client-secret"
+  # 32-byte cookie secret for oauth2-proxy
+  oauth2ProxyCookieSecret: "platform-oauth2-proxy-secret-012"
+  oauth2ProxyImage: "quay.io/oauth2-proxy/oauth2-proxy:v7.8.1"
+
+# Subchart: traefik/traefik
+traefik:
+  api:
+    dashboard: true
+    insecure: false
+  ingressRoute:
+    dashboard:
+      enabled: true
+      matchRule: Host(`traefik.localtest.me`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))
+      entryPoints:
+        - web
+      middlewares:
+        - name: keycloak-sso
+  service:
+    spec:
+      type: LoadBalancer
+  ports:
+    web:
+      port: 8000
+      exposedPort: 80
+  metrics:
+    prometheus:
+      service:
+        enabled: true
+
+# Subchart: codecentric/keycloakx
+keycloakx:
+  replicas: 1
+  command:
+    - "/opt/keycloak/bin/kc.sh"
+    - "start-dev"
+    - "--http-port=8080"
+    - "--import-realm"
+  http:
+    relativePath: "/"
+  proxy:
+    enabled: true
+    mode: xforwarded
+  service:
+    httpPort: 8080
+  extraEnv: |
+    - name: KC_BOOTSTRAP_ADMIN_USERNAME
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Release.Name }}-sso-secrets
+          key: KEYCLOAK_ADMIN_USER
+    - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Release.Name }}-sso-secrets
+          key: KEYCLOAK_ADMIN_PASSWORD
+  extraVolumes: |
+    - name: realm-import
+      configMap:
+        name: {{ .Release.Name }}-keycloak-realm
+  extraVolumeMounts: |
+    - name: realm-import
+      mountPath: /opt/keycloak/data/import
+      readOnly: true
+
+# Subchart: argo-cd
+argocd:
+  dex:
+    enabled: false
+  notifications:
+    enabled: false
+  configs:
+    params:
+      server.insecure: true
+    cm:
+      url: http://argocd.localtest.me:8000
+      oidc.config: |
+        name: Keycloak
+        issuer: http://keycloak.localtest.me:8000/realms/platform
+        clientID: argocd
+        clientSecret: $oidc.keycloak.clientSecret
+        requestedScopes:
+          - openid
+          - profile
+          - email
+        logoutURL: http://keycloak.localtest.me:8000/realms/platform/protocol/openid-connect/logout?id_token_hint={{token}}&post_logout_redirect_uri={{logoutRedirectURL}}
+    rbac:
+      policy.default: role:readonly
+      policy.csv: |
+        g, argocd-admins, role:admin
+      scopes: "[groups]"
+    secret:
+      extra:
+        oidc.keycloak.clientSecret: "argocd-oidc-client-secret"
+  server:
+    metrics:
+      enabled: true
+  controller:
+    metrics:
+      enabled: true
+  repoServer:
+    metrics:
+      enabled: true
+
+# Subchart: prometheus-community/prometheus
+prometheus:
+  alertmanager:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kube-state-metrics:
+    enabled: true
+  prometheus-node-exporter:
+    enabled: true
+  server:
+    persistentVolume:
+      enabled: false
+    service:
+      servicePort: 80
+
+# Subchart: grafana/grafana
+grafana:
+  persistence:
+    enabled: false
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3000

@@ -1,0 +1,169 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-keycloak-realm
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+data:
+  platform-realm.json: |
+    {
+      "realm": {{ .Values.sso.realm | quote }},
+      "displayName": "Platform SSO",
+      "enabled": true,
+      "registrationAllowed": false,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "bruteForceProtected": true,
+      "sslRequired": {{ include "platform.sslRequired" . | quote }},
+      "groups": [
+        { "name": "argocd-admins" },
+        { "name": "traefik-admins" },
+        { "name": "grafana-admins" }
+      ],
+      "users": [
+        {
+          "username": {{ .Values.sso.adminUser | quote }},
+          "email": {{ printf "%s@localtest.me" .Values.sso.adminUser | quote }},
+          "firstName": "Platform",
+          "lastName": "Admin",
+          "enabled": true,
+          "emailVerified": true,
+          "requiredActions": [],
+          "credentials": [
+            {
+              "type": "password",
+              "value": {{ .Values.sso.adminPassword | quote }},
+              "temporary": false
+            }
+          ],
+          "groups": [
+            "/argocd-admins",
+            "/traefik-admins",
+            "/grafana-admins"
+          ]
+        }
+      ],
+      "clients": [
+        {
+          "clientId": "argocd",
+          "name": "ArgoCD",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "secret": {{ .Values.sso.argocdClientSecret | quote }},
+          "redirectUris": [
+            "{{ include "platform.argocdUrl" . }}/auth/callback",
+            "{{ include "platform.argocdUrl" . }}/*"
+          ],
+          "webOrigins": [
+            "{{ include "platform.argocdUrl" . }}",
+            "+"
+          ],
+          "attributes": {
+            "post.logout.redirect.uris": "{{ include "platform.argocdUrl" . }}/*##{{ include "platform.argocdUrl" . }}"
+          },
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "config": {
+                "full.path": "false",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true",
+                "claim.name": "groups"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "oauth2-proxy",
+          "name": "Traefik SSO Proxy",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "secret": {{ .Values.sso.oauth2ProxyClientSecret | quote }},
+          "redirectUris": [
+            "{{ include "platform.traefikUrl" . }}/oauth2/callback",
+            "{{ include "platform.traefikUrl" . }}/*",
+            "{{ include "platform.prometheusUrl" . }}/oauth2/callback",
+            "{{ include "platform.prometheusUrl" . }}/*"
+          ],
+          "webOrigins": [
+            "{{ include "platform.traefikUrl" . }}",
+            "{{ include "platform.prometheusUrl" . }}",
+            "+"
+          ],
+          "attributes": {
+            "post.logout.redirect.uris": "{{ include "platform.traefikUrl" . }}/*##{{ include "platform.traefikUrl" . }}##{{ include "platform.prometheusUrl" . }}/*##{{ include "platform.prometheusUrl" . }}"
+          },
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "config": {
+                "full.path": "false",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true",
+                "claim.name": "groups"
+              }
+            },
+            {
+              "name": "oauth2-proxy-audience",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "config": {
+                "included.client.audience": "oauth2-proxy",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "grafana",
+          "name": "Grafana",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "secret": {{ .Values.sso.grafanaClientSecret | quote }},
+          "redirectUris": [
+            "{{ include "platform.grafanaUrl" . }}/login/generic_oauth",
+            "{{ include "platform.grafanaUrl" . }}/*"
+          ],
+          "webOrigins": [
+            "{{ include "platform.grafanaUrl" . }}",
+            "+"
+          ],
+          "attributes": {
+            "post.logout.redirect.uris": "{{ include "platform.grafanaUrl" . }}/*##{{ include "platform.grafanaUrl" . }}"
+          },
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "config": {
+                "full.path": "false",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true",
+                "claim.name": "groups"
+              }
+            }
+          ]
+        }
+      ]
+    }

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: platform
+description: ArgoCD + Keycloak + Traefik with Keycloak SSO on all application login pages
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+
+dependencies:
+  - name: argo-cd
+    alias: argocd
+    version: "10.20.4"
+    repository: "https://argoproj.github.io/argo-helm"
