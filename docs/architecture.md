@@ -1,6 +1,6 @@
 # Platform Architecture
 
-This repository deploys an ArgoCD-managed observability and routing platform (**Traefik**, **Keycloak**, **ArgoCD**, **Prometheus**, and **Grafana**) with unified **Keycloak OIDC Single Sign-On (SSO)** across every application.
+This repository deploys an ArgoCD-managed observability and routing platform (**Traefik**, **Keycloak**, **ArgoCD**, **Prometheus**, **Loki + Alloy**, and **Grafana**) with unified **Keycloak OIDC Single Sign-On (SSO)** across every application.
 
 ---
 
@@ -23,12 +23,14 @@ flowchart LR
   Grafana -.->|"Generic OAuth (grafana client)"| KC
   OAuthProxy -.->|"OIDC (oauth2-proxy client)"| KC
   Grafana -->|"PromQL queries"| Prom["Prometheus (platform-prometheus-server:80)"]
+  Grafana -->|"LogQL queries"| Loki["Loki (platform-loki:3100)"]
+  Alloy["Alloy DaemonSet"] -->|"Ship pod logs"| Loki
 ```
 
 ### How SSO Works Per Application
 - **Keycloak** (`codecentric/keycloakx`): Identity Provider running realm `platform` imported from [keycloak-configmap.yaml](../charts/platform/templates/keycloak-configmap.yaml).
 - **ArgoCD** (`argo-cd`): Uses native OIDC (`configs.cm."oidc.config"`, `dex.enabled: false`) with client `argocd` and RBAC mapping Keycloak group `argocd-admins` → `role:admin`.
-- **Grafana** (`grafana/grafana`): Uses native Generic OAuth (`auth.generic_oauth`) with client `grafana`, PKCE enabled, and `role_attribute_path` mapping Keycloak group `grafana-admins` → `Admin`.
+- **Grafana** (`grafana-community/grafana`): Uses native Generic OAuth (`auth.generic_oauth`) with client `grafana`, PKCE enabled, and `role_attribute_path` mapping Keycloak group `grafana-admins` → `Admin`.
 - **Traefik Dashboard & Prometheus**: Have no built-in OIDC login, so Traefik routes them through the `keycloak-sso` `ForwardAuth` middleware backed by [oauth2-proxy.yaml](../charts/platform/templates/oauth2-proxy.yaml) (client `oauth2-proxy`, shared `.localtest.me` / environment cookie domain).
 
 ---
@@ -131,8 +133,10 @@ sequenceDiagram
 2. **ArgoCD Syncs & Manages 4 Upstream Helm Charts** (`syncPolicy.automated` with `prune: true` and `selfHeal: true`):
    - `platform-traefik` (`traefik` `43.1.0`, `ServerSideApply=true`, manages Traefik CRDs and `IngressRoute`/`Middleware` `extraObjects`)
    - `platform-keycloakx` (`keycloakx` `7.4.0`, automatically restarts when `keycloak-configmap.yaml` changes via `checksum/realm`)
-   - `platform-prometheus` (`prometheus` `31.0.2`, `ServerSideApply=true`, includes `kube-state-metrics` and `prometheus-node-exporter`)
-   - `platform-grafana` (`grafana` `10.5.15`, pre-provisioned with the Prometheus datasource)
+   - `platform-prometheus` (`prometheus` `31.0.2`, `ServerSideApply=true`, scrapes Kubernetes, Traefik, Keycloak, ArgoCD, Grafana, `oauth2-proxy`, and Loki)
+   - `platform-loki` (`grafana-community/loki` `21.6.6`, `SingleBinary` mode, `ServerSideApply=true`)
+   - `platform-alloy` (`grafana/alloy` `1.16.0`, DaemonSet shipping container logs to Loki, `ServerSideApply=true`)
+   - `platform-grafana` (`grafana-community/grafana` `14.8.0`, pre-provisioned with Prometheus + Loki datasources and community dashboards)
 
 ---
 

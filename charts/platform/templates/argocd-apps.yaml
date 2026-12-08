@@ -162,67 +162,6 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .Release.Name }}-grafana
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "platform.labels" . | nindent 4 }}
-spec:
-  project: default
-  source:
-    repoURL: https://grafana.github.io/helm-charts
-    chart: grafana
-    targetRevision: {{ .Values.versions.grafana | quote }}
-    helm:
-      releaseName: {{ .Release.Name }}-grafana
-      valuesObject:
-        fullnameOverride: {{ .Release.Name }}-grafana
-        {{- toYaml .Values.grafana | nindent 8 }}
-        admin:
-          existingSecret: {{ .Release.Name }}-sso-secrets
-          userKey: KEYCLOAK_ADMIN_USER
-          passwordKey: KEYCLOAK_ADMIN_PASSWORD
-        envValueFrom:
-          GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
-            secretKeyRef:
-              name: {{ .Release.Name }}-sso-secrets
-              key: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
-        grafana.ini:
-          server:
-            domain: {{ .Values.hosts.grafana | quote }}
-            root_url: {{ include "platform.grafanaUrl" . | quote }}
-          auth.generic_oauth:
-            enabled: true
-            name: "Keycloak"
-            allow_sign_up: true
-            client_id: "grafana"
-            scopes: "openid profile email"
-            auth_url: {{ printf "%s/realms/%s/protocol/openid-connect/auth" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
-            token_url: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
-            api_url: {{ printf "%s/realms/%s/protocol/openid-connect/userinfo" (include "platform.keycloakUrl" .) .Values.sso.realm | quote }}
-            signout_redirect_url: {{ printf "%s/realms/%s/protocol/openid-connect/logout?post_logout_redirect_uri=%s/login" (include "platform.keycloakUrl" .) .Values.sso.realm (include "platform.grafanaUrl" .) | quote }}
-            role_attribute_path: "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'"
-            allow_assign_grafana_admin: true
-            use_pkce: true
-        datasources:
-          datasources.yaml:
-            apiVersion: 1
-            datasources:
-              - name: Prometheus
-                type: prometheus
-                url: http://{{ .Release.Name }}-prometheus-server.{{ .Release.Namespace }}.svc.cluster.local:80
-                access: proxy
-                isDefault: true
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: {{ .Release.Namespace }}
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
----
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
   name: {{ .Release.Name }}-keycloakx
   namespace: {{ .Release.Namespace }}
   labels:
@@ -283,7 +222,34 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .Release.Name }}-grafana
+  name: {{ .Release.Name }}-loki
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    targetRevision: {{ .Values.versions.loki | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}-loki
+      valuesObject:
+        {{- toYaml .Values.loki | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-alloy
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "platform.labels" . | nindent 4 }}
@@ -291,6 +257,37 @@ spec:
   project: default
   source:
     repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: {{ .Values.versions.alloy | quote }}
+    helm:
+      releaseName: {{ .Release.Name }}-alloy
+      valuesObject:
+        {{- $alloyVals := deepCopy .Values.alloy -}}
+        {{- if and $alloyVals.alloy $alloyVals.alloy.configMap (kindIs "string" $alloyVals.alloy.configMap.content) -}}
+          {{- $_ := set $alloyVals.alloy.configMap "content" (tpl $alloyVals.alloy.configMap.content .) -}}
+        {{- end -}}
+        {{- toYaml $alloyVals | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Release.Namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Release.Name }}-grafana
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
     chart: grafana
     targetRevision: {{ .Values.versions.grafana | quote }}
     helm:
@@ -329,10 +326,28 @@ spec:
             apiVersion: 1
             datasources:
               - name: Prometheus
+                uid: prometheus
                 type: prometheus
                 url: http://{{ .Release.Name }}-prometheus-server.{{ .Release.Namespace }}.svc.cluster.local:80
                 access: proxy
                 isDefault: true
+              - name: Loki
+                uid: loki
+                type: loki
+                url: http://{{ .Release.Name }}-loki.{{ .Release.Namespace }}.svc.cluster.local:3100
+                access: proxy
+        dashboardProviders:
+          dashboardproviders.yaml:
+            apiVersion: 1
+            providers:
+              - name: default
+                orgId: 1
+                folder: KubeOps
+                type: file
+                disableDeletion: false
+                editable: true
+                options:
+                  path: /var/lib/grafana/dashboards/default
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Release.Namespace }}

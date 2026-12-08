@@ -5,8 +5,9 @@ Clean Helm + ArgoCD GitOps deployment on Minikube with **Traefik** as the single
 - **Keycloak** (`codecentric/keycloakx`): Declaratively imports the `platform` realm (`--import-realm`) with `argocd` and `oauth2-proxy` OIDC clients, `argocd-admins` / `traefik-admins` groups, and operator user `admin` / `admin`.
 - **ArgoCD** (`argo-cd`): Native OIDC SSO enabled (`LOG IN VIA KEYCLOAK` on login page) with RBAC mapping `argocd-admins` → `role:admin`.
 - **Traefik** (`traefik`) + **oauth2-proxy**: Traefik routes all apps and protects the Traefik Dashboard and Prometheus UI via `ForwardAuth` (`keycloak-sso` middleware) backed by `oauth2-proxy` + Keycloak.
-- **Prometheus** (`prometheus`): Cluster & app metrics UI protected by Keycloak SSO via Traefik ForwardAuth.
-- **Grafana** (`grafana`): Metrics visualization pre-wired to Prometheus with native Keycloak OAuth SSO (**Sign in with Keycloak**) and `grafana-admins` → `Admin` role mapping.
+- **Prometheus** (`prometheus`): Scrapes Kubernetes, Traefik, Keycloak, ArgoCD, Grafana, `oauth2-proxy`, and Loki metrics behind Traefik ForwardAuth.
+- **Loki + Alloy** (`grafana-community/loki`, `grafana/alloy`): Collects Kubernetes pod logs from nodes for querying in Grafana.
+- **Grafana** (`grafana-community/grafana`): Pre-wired to both Prometheus and Loki with community dashboards (`gnetId`) and native Keycloak OAuth SSO (**Sign in with Keycloak**).
 
 ## Quick Start
 

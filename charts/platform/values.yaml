@@ -13,7 +13,9 @@ versions:
   traefik: "43.1.0"
   keycloakx: "7.4.0"
   prometheus: "31.0.2"
-  grafana: "10.5.15"
+  grafana: "14.8.0"
+  loki: "21.6.6"
+  alloy: "1.16.0"
 
 hosts:
   argocd: argocd.localtest.me
@@ -57,6 +59,9 @@ traefik:
     prometheus:
       service:
         enabled: true
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "9100"
 
 # Subchart: codecentric/keycloakx
 keycloakx:
@@ -73,6 +78,9 @@ keycloakx:
     mode: xforwarded
   service:
     httpPort: 8080
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "9000"
   extraEnv: |
     - name: KC_BOOTSTRAP_ADMIN_USERNAME
       valueFrom:
@@ -125,12 +133,24 @@ argocd:
   server:
     metrics:
       enabled: true
+      service:
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "8083"
   controller:
     metrics:
       enabled: true
+      service:
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "8082"
   repoServer:
     metrics:
       enabled: true
+      service:
+        annotations:
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "8084"
 
 # Subchart: prometheus-community/prometheus
 prometheus:
@@ -148,7 +168,117 @@ prometheus:
     service:
       servicePort: 80
 
-# Subchart: grafana/grafana
+# Subchart: grafana/loki (SingleBinary mode for logs)
+loki:
+  deploymentMode: SingleBinary
+  loki:
+    auth_enabled: false
+    commonConfig:
+      replication_factor: 1
+    storage:
+      type: filesystem
+    useTestSchema: true
+  singleBinary:
+    replicas: 1
+    persistence:
+      enabled: false
+    service:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3100"
+  read:
+    replicas: 0
+  write:
+    replicas: 0
+  backend:
+    replicas: 0
+  gateway:
+    enabled: false
+  chunksCache:
+    enabled: false
+  resultsCache:
+    enabled: false
+  lokiCanary:
+    enabled: false
+  test:
+    enabled: false
+
+# Subchart: grafana/alloy (Kubernetes pod log collector replacing EOL Promtail)
+alloy:
+  alloy:
+    mounts:
+      varlog: true
+    configMap:
+      content: |
+        discovery.kubernetes "pods" {
+          role = "pod"
+          selectors {
+            role  = "pod"
+            field = "spec.nodeName=" + coalesce(sys.env("K8S_NODE_NAME"), sys.env("HOSTNAME"))
+          }
+        }
+
+        discovery.relabel "pods" {
+          targets = discovery.kubernetes.pods.targets
+
+          rule {
+            source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+            separator     = "/"
+            target_label  = "__path__"
+            replacement   = "/var/log/pods/*_$1/*.log"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label  = "namespace"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label  = "pod"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_name"]
+            target_label  = "container"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_node_name"]
+            target_label  = "node_name"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+            target_label  = "app"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_container_name"]
+            separator     = "/"
+            target_label  = "job"
+          }
+        }
+
+        local.file_match "pod_logs" {
+          path_targets = discovery.relabel.pods.output
+        }
+
+        loki.source.file "pod_logs" {
+          targets    = local.file_match.pod_logs.targets
+          forward_to = [loki.process.pod_logs.receiver]
+        }
+
+        loki.process "pod_logs" {
+          stage.cri {}
+          forward_to = [loki.write.default.receiver]
+        }
+
+        loki.write "default" {
+          endpoint {
+            url = "http://{{ .Release.Name }}-loki.{{ .Release.Namespace }}.svc.cluster.local:3100/loki/api/v1/push"
+          }
+        }
+  service:
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "12345"
+
+# Subchart: grafana-community/grafana
 grafana:
   persistence:
     enabled: false
@@ -156,3 +286,32 @@ grafana:
     type: ClusterIP
     port: 80
     targetPort: 3000
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "3000"
+  dashboards:
+    default:
+      traefik:
+        gnetId: 17346
+        revision: 9
+        datasource: Prometheus
+      argocd:
+        gnetId: 14584
+        revision: 1
+        datasource: Prometheus
+      kubernetes-global:
+        gnetId: 15757
+        revision: 47
+        datasource: Prometheus
+      kubernetes-pods:
+        gnetId: 15760
+        revision: 43
+        datasource: Prometheus
+      node-exporter:
+        gnetId: 1860
+        revision: 46
+        datasource: Prometheus
+      loki-logs:
+        gnetId: 15141
+        revision: 1
+        datasource: Loki

@@ -152,6 +152,10 @@ wait_for_resource deployment "${RELEASE_NAME}-traefik"
 kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-traefik" --timeout=180s
 wait_for_resource deployment "${RELEASE_NAME}-prometheus-server"
 kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-prometheus-server" --timeout=300s
+wait_for_resource statefulset "${RELEASE_NAME}-loki"
+kubectl -n "$NAMESPACE" rollout status "statefulset/${RELEASE_NAME}-loki" --timeout=300s
+wait_for_resource daemonset "${RELEASE_NAME}-alloy"
+kubectl -n "$NAMESPACE" rollout status "daemonset/${RELEASE_NAME}-alloy" --timeout=180s
 wait_for_resource deployment "${RELEASE_NAME}-grafana"
 kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-grafana" --timeout=300s
 

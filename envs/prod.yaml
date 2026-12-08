@@ -95,3 +95,9 @@ grafana:
       memory: 512Mi
     limits:
       memory: 1Gi
+
+loki:
+  singleBinary:
+    persistence:
+      enabled: true
+      size: 50Gi

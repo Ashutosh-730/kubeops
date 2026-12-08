@@ -47,3 +47,8 @@ prometheus:
 grafana:
   persistence:
     enabled: false
+
+loki:
+  singleBinary:
+    persistence:
+      enabled: false

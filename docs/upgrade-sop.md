@@ -36,7 +36,9 @@ Standard Operating Procedure for upgrading applications (`Traefik`, `Keycloak`, 
      traefik: "43.1.0"
      keycloakx: "7.4.0"
      prometheus: "31.0.2"
-     grafana: "10.5.15"
+     grafana: "14.8.0"
+     loki: "21.6.6"
+     alloy: "1.16.0"
    ```
 2. **Update chart values (if needed)** in [values.yaml](../charts/platform/values.yaml) or environment overrides (`envs/dev.yaml`, `envs/int.yaml`, `envs/prod.yaml`).
 3. **Dry-run and validate rendered manifests** for every environment:
