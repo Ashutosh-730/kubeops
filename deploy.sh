@@ -11,8 +11,8 @@ RELEASE_NAME="${RELEASE_NAME:-platform}"
 INGRESS_PORT="${INGRESS_PORT:-}"
 EXPOSE_SERVICE="${EXPOSE_SERVICE:-true}"
 RUN_TUNNEL="${RUN_TUNNEL:-false}"
-MINIKUBE_CPUS="${MINIKUBE_CPUS:-4}"
-MINIKUBE_MEMORY="${MINIKUBE_MEMORY:-6144}"
+MINIKUBE_CPUS="${MINIKUBE_CPUS:-max}"
+MINIKUBE_MEMORY="${MINIKUBE_MEMORY:-max}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "error: environment file '${ENV_FILE}' not found (valid ENVs: dev, int, prod)" >&2
@@ -117,6 +117,20 @@ EOF
   HELM_ARGS+=(-f "$TMP_VALUES")
 fi
 
+if ! kubectl get crd applications.argoproj.io >/dev/null 2>&1; then
+  echo "==> Installing ArgoCD CRDs..."
+  helm template "$RELEASE_NAME" ./charts/platform --namespace "$NAMESPACE" "${HELM_ARGS[@]}" \
+    -s charts/argocd/templates/crds/crd-application.yaml \
+    -s charts/argocd/templates/crds/crd-applicationset.yaml \
+    -s charts/argocd/templates/crds/crd-appproject.yaml \
+    | kubectl apply --server-side -f - >/dev/null
+  kubectl label crd applications.argoproj.io applicationsets.argoproj.io appprojects.argoproj.io \
+    app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
+  kubectl annotate crd applications.argoproj.io applicationsets.argoproj.io appprojects.argoproj.io \
+    "meta.helm.sh/release-name=${RELEASE_NAME}" \
+    "meta.helm.sh/release-namespace=${NAMESPACE}" --overwrite >/dev/null
+fi
+
 echo "==> Deploying ${RELEASE_NAME} (env=${ENV}) into namespace ${NAMESPACE}..."
 helm upgrade --install "$RELEASE_NAME" ./charts/platform \
   --namespace "$NAMESPACE" \
@@ -146,12 +160,12 @@ kubectl -n "$NAMESPACE" annotate application.argoproj.io -l app.kubernetes.io/pa
 
 echo "==> Waiting for ArgoCD-managed Applications (Keycloak, Traefik, Prometheus)..."
 wait_for_resource statefulset "${RELEASE_NAME}-keycloakx"
-kubectl -n "$NAMESPACE" rollout status "statefulset/${RELEASE_NAME}-keycloakx" --timeout=300s
-kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-oauth2-proxy" --timeout=180s
+kubectl -n "$NAMESPACE" rollout status "statefulset/${RELEASE_NAME}-keycloakx" --timeout=600s
+kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-oauth2-proxy" --timeout=300s
 wait_for_resource deployment "${RELEASE_NAME}-traefik"
 kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-traefik" --timeout=180s
 wait_for_resource deployment "${RELEASE_NAME}-prometheus-server"
-kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-prometheus-server" --timeout=300s
+kubectl -n "$NAMESPACE" rollout status "deploy/${RELEASE_NAME}-prometheus-server" --timeout=600s
 wait_for_resource statefulset "${RELEASE_NAME}-loki"
 kubectl -n "$NAMESPACE" rollout status "statefulset/${RELEASE_NAME}-loki" --timeout=300s
 wait_for_resource daemonset "${RELEASE_NAME}-alloy"
